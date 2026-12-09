@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Planned version: v0.1.1.
+
+### Changed
+
+- Use coll internally to map bound attributes and deduplicate redaction keys. The public API is unchanged.
+
 ## [0.1.0] - 2026-11-26
 
 ### Added
