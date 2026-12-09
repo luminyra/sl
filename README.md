@@ -38,7 +38,7 @@ If all you need is to send every record to several handlers, the standard librar
 go get github.com/luminyra/sl
 ```
 
-sl requires Go 1.27 or later and has no dependencies.
+sl requires Go 1.27 or later and depends on the standard library and the Luminyra collection library coll.
 
 ## Getting started
 
@@ -79,22 +79,22 @@ func main() {
 	)
 	logger := slog.New(handler)
 
-	logger.Info("user signed in", "user", "alice", "password", "hunter2")
+	logger.Info("customer signed in", "customer", "alice", "password", "hunter2")
 	for attempt := range 4 {
-		logger.Warn("retrying", "attempt", attempt+1)
+		logger.Warn("retrying payment", "attempt", attempt+1)
 	}
-	logger.Error("giving up", "err", errors.New("connection refused"))
+	logger.Error("payment failed", "err", errors.New("gateway unavailable"))
 }
 ```
 
 ```text
-level=INFO msg="user signed in" user=alice password=*******
-level=WARN msg=retrying attempt=1
-level=WARN msg=retrying attempt=2
-level=ERROR msg="giving up" err.message="connection refused" err.type=*errors.errorString
+level=INFO msg="customer signed in" customer=alice password=*******
+level=WARN msg="retrying payment" attempt=1
+level=WARN msg="retrying payment" attempt=2
+level=ERROR msg="payment failed" err.message="gateway unavailable" err.type=*errors.errorString
 ```
 
-The password was masked, the third and fourth "retrying" records were sampled away, and the error was kept and expanded. `Chain` applies middleware from the outside in: the first one sees each record first.
+The password was masked, the third and fourth "retrying payment" records were sampled away, and the error was kept and expanded. `Chain` applies middleware from the outside in: the first one sees each record first.
 
 <p align="center">
   <a href="https://images.luminyra.dev/luminyra/github/sl/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/sl/demo.webp" alt="The logging example masks sensitive fields, keeps the first two repeated warnings and preserves the error record." width="760"></a>
@@ -116,8 +116,8 @@ handler = sl.NewFormatHandler(handler, sl.Redact("password", "token", "authoriza
 handler = sl.NewFormatHandler(handler,
 	sl.FormatErrors(),                          // errors become {message, type, ...}
 	sl.FormatTimes(time.RFC3339, time.UTC),     // times become UTC strings
-	sl.ForType(func(u User) slog.Value {        // your own types
-		return slog.GroupValue(slog.Int("id", u.ID))
+	sl.ForType(func(c Customer) slog.Value {        // your own types
+		return slog.GroupValue(slog.Int("id", c.ID))
 	}),
 	sl.ForKey("email", func(v slog.Value) slog.Value { return slog.StringValue(maskEmail(v.String())) }),
 )
@@ -212,7 +212,7 @@ The format handler copies a record only when a formatter changes something, and 
 | Sample records | `NewSampleHandler`, `SampleMiddleware`, `Sampler`, `UniformSampler`, `ThresholdSampler`, `LevelAtLeast`, `AllOf`, `AnyOf` |
 | HTTP | `HTTPMiddleware`, `HTTPConfig`, `StatusLevel` |
 
-The full reference with runnable examples is on [pkg.go.dev](https://pkg.go.dev/github.com/luminyra/sl). Complete programs live in [`examples/`](examples): [`handlers`](examples/handlers/main.go) and [`http`](examples/http/main.go).
+The full reference with runnable examples is on [pkg.go.dev](https://pkg.go.dev/github.com/luminyra/sl). Run the [payment and HTTP request logging examples](example_test.go) with `make examples`.
 
 ## Versioning
 
