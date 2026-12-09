@@ -2,6 +2,7 @@ package sl_test
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -22,15 +23,26 @@ func stable(_ []string, a slog.Attr) slog.Attr {
 
 func ExampleChain() {
 	text := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{ReplaceAttr: stable})
-	logger := slog.New(sl.Chain(text,
-		sl.FormatMiddleware(sl.Redact("password"), sl.FormatErrors()),
+	alerts := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError, ReplaceAttr: stable})
+	logger := slog.New(sl.Chain(slog.NewMultiHandler(text, alerts),
+		sl.FormatMiddleware(sl.Redact("password", "token"), sl.FormatErrors()),
+		sl.SampleMiddleware(sl.AnyOf(
+			sl.LevelAtLeast(slog.LevelError),
+			sl.ThresholdSampler(time.Second, 2, nil),
+		)),
 	))
 
-	logger.Info("login", "user", "alice", "password", "hunter2")
-	logger.Error("query failed", "err", errors.New("connection refused"))
+	logger.Info("customer signed in", "customer", "alice", "password", "example", slog.Group("auth", "token", "abc123"))
+	for attempt := range 4 {
+		logger.Warn("retrying payment", "attempt", attempt+1)
+	}
+	logger.Error("payment failed", "err", errors.New("gateway unavailable"))
 	// Output:
-	// level=INFO msg=login user=alice password=*******
-	// level=ERROR msg="query failed" err.message="connection refused" err.type=*errors.errorString
+	// level=INFO msg="customer signed in" customer=alice password=******* auth.token=*******
+	// level=WARN msg="retrying payment" attempt=1
+	// level=WARN msg="retrying payment" attempt=2
+	// level=ERROR msg="payment failed" err.message="gateway unavailable" err.type=*errors.errorString
+	// {"level":"ERROR","msg":"payment failed","err":{"message":"gateway unavailable","type":"*errors.errorString"}}
 }
 
 func ExampleAnyOf() {
@@ -42,20 +54,50 @@ func ExampleAnyOf() {
 	logger := slog.New(sl.NewSampleHandler(text, sampler))
 
 	for range 3 {
-		logger.Warn("retrying")
-		logger.Error("giving up")
+		logger.Warn("retrying payment")
+		logger.Error("payment failed")
 	}
 	// Output:
-	// level=WARN msg=retrying
-	// level=ERROR msg="giving up"
-	// level=ERROR msg="giving up"
-	// level=ERROR msg="giving up"
+	// level=WARN msg="retrying payment"
+	// level=ERROR msg="payment failed"
+	// level=ERROR msg="payment failed"
+	// level=ERROR msg="payment failed"
 }
 
 func ExampleHTTPMiddleware() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{ReplaceAttr: stable}))
 	handler := sl.HTTPMiddleware(logger, sl.HTTPConfig{})(http.NotFoundHandler())
 
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/missing", nil))
-	// Output: level=WARN msg="http request" request.method=GET request.path=/missing request.query="" request.ip=192.0.2.1:1234 request.user_agent="" response.status=404 response.bytes=19
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/orders/99", nil))
+	// Output: level=WARN msg="http request" request.method=GET request.path=/orders/99 request.query="" request.ip=192.0.2.1:1234 request.user_agent="" response.status=404 response.bytes=19
+}
+
+func ExampleHTTPMiddleware_custom() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: stable}))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /orders/42", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "paid")
+	})
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := sl.HTTPMiddleware(logger, sl.HTTPConfig{
+		RequestIDHeader: "X-Request-Id",
+		Level: func(status int) slog.Level {
+			if status == http.StatusNotFound {
+				return slog.LevelDebug
+			}
+			return sl.StatusLevel(status)
+		},
+		Skip: func(r *http.Request) bool { return r.URL.Path == "/healthz" },
+	})(mux)
+
+	for i, path := range []string{"/orders/42", "/orders/99", "/healthz"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Request-Id", fmt.Sprintf("req-%d", i+1))
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	// Output:
+	// level=INFO msg="http request" request.method=GET request.path=/orders/42 request.query="" request.ip=192.0.2.1:1234 request.user_agent="" request.id=req-1 response.status=200 response.bytes=4
+	// level=DEBUG msg="http request" request.method=GET request.path=/orders/99 request.query="" request.ip=192.0.2.1:1234 request.user_agent="" request.id=req-2 response.status=404 response.bytes=19
 }
