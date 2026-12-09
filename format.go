@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"slices"
 	"time"
+
+	"github.com/luminyra/coll"
 )
 
 // Formatter rewrites one attribute. groups lists the enclosing group names,
@@ -64,10 +66,10 @@ func (h *formatHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func (h *formatHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	formatted := make([]slog.Attr, len(attrs))
-	for i, a := range attrs {
-		formatted[i], _ = h.format(h.groups, a)
-	}
+	formatted := coll.Map(attrs, func(a slog.Attr) slog.Attr {
+		a, _ = h.format(h.groups, a)
+		return a
+	})
 	return &formatHandler{next: h.next.WithAttrs(formatted), formatters: h.formatters, groups: h.groups}
 }
 
@@ -162,7 +164,7 @@ func ForType[T any](fn func(T) slog.Value) Formatter {
 
 // Redact replaces the values of the given keys with "*******" at any depth.
 func Redact(keys ...string) Formatter {
-	keys = slices.Clone(keys)
+	keys = coll.Uniq(keys)
 	return func(_ []string, a slog.Attr) (slog.Value, bool) {
 		if !slices.Contains(keys, a.Key) {
 			return a.Value, false

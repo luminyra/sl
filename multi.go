@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+
+	"github.com/luminyra/coll"
 )
 
 // Failover returns a handler that tries the enabled handlers in order and
@@ -37,14 +39,14 @@ func (h *failover) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func (h *failover) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &failover{handlers: mapHandlers(h.handlers, func(n slog.Handler) slog.Handler { return n.WithAttrs(attrs) })}
+	return &failover{handlers: coll.Map(h.handlers, func(n slog.Handler) slog.Handler { return n.WithAttrs(attrs) })}
 }
 
 func (h *failover) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
-	return &failover{handlers: mapHandlers(h.handlers, func(n slog.Handler) slog.Handler { return n.WithGroup(name) })}
+	return &failover{handlers: coll.Map(h.handlers, func(n slog.Handler) slog.Handler { return n.WithGroup(name) })}
 }
 
 // Route pairs a handler with the predicate that selects its records. A nil
@@ -104,18 +106,9 @@ func Chain(h slog.Handler, middlewares ...Middleware) slog.Handler {
 	return h
 }
 
-func mapHandlers(handlers []slog.Handler, fn func(slog.Handler) slog.Handler) []slog.Handler {
-	result := make([]slog.Handler, len(handlers))
-	for i, h := range handlers {
-		result[i] = fn(h)
-	}
-	return result
-}
-
 func mapRoutes(routes []Route, fn func(slog.Handler) slog.Handler) []Route {
-	result := make([]Route, len(routes))
-	for i, rt := range routes {
-		result[i] = Route{Handler: fn(rt.Handler), Match: rt.Match}
-	}
-	return result
+	return coll.Map(routes, func(rt Route) Route {
+		rt.Handler = fn(rt.Handler)
+		return rt
+	})
 }

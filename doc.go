@@ -1,7 +1,7 @@
 // Package sl extends [log/slog] for Go 1.27 with what the standard library
 // does not provide: failover and routing between handlers, middleware
 // chains, attribute formatting, composable sampling and net/http request
-// logging. It is a single package that depends only on the standard library.
+// logging. It depends on the standard library and the Luminyra collection library coll.
 //
 // # Composition
 //
