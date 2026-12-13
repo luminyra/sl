@@ -2,8 +2,10 @@ package sl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"time"
 
@@ -204,21 +206,23 @@ func FormatErrors() Formatter {
 	})
 }
 
-// plainErrorTypes are the standard library's anonymous error types.
-var plainErrorTypes = map[string]bool{
-	"*errors.errorString": true,
-	"*errors.joinError":   true,
-	"*fmt.wrapError":      true,
-	"*fmt.wrapErrors":     true,
-}
+// plainErrorTypes are the standard library's anonymous error types, taken
+// from the errors that make them so that they stay right if they change.
+var plainErrorTypes = func() map[reflect.Type]bool {
+	inner := errors.New("")
+	types := make(map[reflect.Type]bool)
+	for _, err := range []error{inner, errors.Join(inner), fmt.Errorf("%w", inner), fmt.Errorf("%w%w", inner, inner)} {
+		types[reflect.TypeOf(err)] = true
+	}
+	return types
+}()
 
 // errorType returns the Go type of the first error in the chain of err, depth
 // first, that is not one of plainErrorTypes, or "" when all of them are.
 func errorType(err error) string {
 	for err != nil {
-		t := fmt.Sprintf("%T", err)
-		if !plainErrorTypes[t] {
-			return t
+		if t := reflect.TypeOf(err); !plainErrorTypes[t] {
+			return t.String()
 		}
 		switch u := err.(type) {
 		case interface{ Unwrap() error }:

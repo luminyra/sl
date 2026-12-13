@@ -191,7 +191,7 @@ http.ListenAndServe(":8080", logged)
 
 Each request produces one record with `request.method`, `request.path`, `request.query` (when there is one), `request.ip`, `request.user_agent`, `response.status`, `response.bytes` and `response.latency`. Responses below 400 log at Info, 4xx at Warn and 5xx at Error; set `HTTPConfig.Level` to change that, such as to `sl.ServerErrorLevel` for an API, where a 4xx is the service refusing a bad request rather than a warning, and only 5xx logs at Error.
 
-`request.ip` is the host of `RemoteAddr`, without the port. Behind a reverse proxy, set `HTTPConfig.ClientIP` to the function that finds the real client among the addresses your trusted proxies report.
+`request.ip` is the host of `RemoteAddr`, without the port. Behind a reverse proxy, either rewrite `RemoteAddr` before this middleware, as `trans.TrustProxies` and the trans `rest.Server` do, and leave `ClientIP` unset, or set `HTTPConfig.ClientIP` to the function that finds the real client among the addresses your trusted proxies report.
 
 What the handler learns about the request, such as who the caller is, can go on the same record:
 

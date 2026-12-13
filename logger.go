@@ -26,7 +26,7 @@ func (f *Format) UnmarshalText(b []byte) error {
 		*f = v
 		return nil
 	}
-	return fmt.Errorf("unknown log format %q, want json or text", b)
+	return fmt.Errorf("sl: unknown log format %q, want json or text", b)
 }
 
 // Config selects the level and format of a logger from [New]. Its tags let
