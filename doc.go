@@ -3,6 +3,12 @@
 // chains, attribute formatting, composable sampling and net/http request
 // logging. It depends on the standard library and the Luminyra collection library coll.
 //
+// # A service's logger
+//
+// [New] builds a logger from a [Config], read from a file or the
+// environment, with the defaults a service wants: [SecretKeys] masked,
+// errors as groups and durations as text.
+//
 // # Composition
 //
 // [Failover] tries handlers in order, [Router] sends records to the handlers
@@ -13,7 +19,7 @@
 //
 // [NewFormatHandler] and [FormatMiddleware] rewrite attributes at any depth
 // with [Formatter] values built by [ForKey], [ForKind], [ForType], [Redact],
-// [FormatErrors] and [FormatTimes].
+// [FormatErrors], [FormatTimes] and [FormatDurations].
 //
 // # Sampling
 //
@@ -33,7 +39,8 @@
 //
 // [HTTPMiddleware] logs one record per request. The zero [HTTPConfig] is
 // ready to use, and its Level function maps response statuses to levels,
-// [StatusLevel] by default.
+// [StatusLevel] by default. Handlers add attributes to the request's record
+// with [AddRequestAttrs].
 //
 // Where records fan out, each handler receives its own clone of the record.
 // Handlers returned by this package are safe for concurrent use when the

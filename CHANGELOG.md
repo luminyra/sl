@@ -6,6 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `New` builds a service's logger from a `Config` (level and JSON or text format, with tags for conf and YAML), masking `SecretKeys`, formatting errors and writing durations as text.
+- `FormatDurations` writes durations as text, such as `1.5ms`, instead of the integer nanoseconds of `slog.JSONHandler`.
+- `HTTPConfig.ClientIP` chooses the address logged as `request.ip`, for services behind a reverse proxy.
+- `ServerErrorLevel` logs APIs' requests at Info and only 5xx responses at Error, for `HTTPConfig.Level`.
+- `AddRequestAttrs` lets a handler add attributes, such as the caller's ID, to the record `HTTPMiddleware` writes for its request.
+
+### Changed
+
+- `HTTPMiddleware` logs `request.ip` without the port, and leaves `request.query` out when the URL has none.
+- `FormatErrors` names the first error in the chain with a type of its own, skipping the standard library's plain `*errors.errorString`, `*fmt.wrapError`, `*fmt.wrapErrors` and `*errors.joinError`; a chain of only those has no `type`.
+- `HTTPMiddleware` makes two more allocations per request, for the request copy and the context that carries request attributes.
+
 ## [0.1.1] - 2026-12-09
 
 ### Changed

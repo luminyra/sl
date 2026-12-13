@@ -41,8 +41,8 @@ func ExampleChain() {
 	// level=INFO msg="customer signed in" customer=alice password=******* auth.token=*******
 	// level=WARN msg="retrying payment" attempt=1
 	// level=WARN msg="retrying payment" attempt=2
-	// level=ERROR msg="payment failed" err.message="gateway unavailable" err.type=*errors.errorString
-	// {"level":"ERROR","msg":"payment failed","err":{"message":"gateway unavailable","type":"*errors.errorString"}}
+	// level=ERROR msg="payment failed" err.message="gateway unavailable"
+	// {"level":"ERROR","msg":"payment failed","err":{"message":"gateway unavailable"}}
 }
 
 func ExampleAnyOf() {
@@ -69,7 +69,7 @@ func ExampleHTTPMiddleware() {
 	handler := sl.HTTPMiddleware(logger, sl.HTTPConfig{})(http.NotFoundHandler())
 
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/orders/99", nil))
-	// Output: level=WARN msg="http request" request.method=GET request.path=/orders/99 request.query="" request.ip=192.0.2.1:1234 request.user_agent="" response.status=404 response.bytes=19
+	// Output: level=WARN msg="http request" request.method=GET request.path=/orders/99 request.ip=192.0.2.1 request.user_agent="" response.status=404 response.bytes=19
 }
 
 func ExampleHTTPMiddleware_custom() {
@@ -98,6 +98,6 @@ func ExampleHTTPMiddleware_custom() {
 		handler.ServeHTTP(httptest.NewRecorder(), req)
 	}
 	// Output:
-	// level=INFO msg="http request" request.method=GET request.path=/orders/42 request.query="" request.ip=192.0.2.1:1234 request.user_agent="" request.id=req-1 response.status=200 response.bytes=4
-	// level=DEBUG msg="http request" request.method=GET request.path=/orders/99 request.query="" request.ip=192.0.2.1:1234 request.user_agent="" request.id=req-2 response.status=404 response.bytes=19
+	// level=INFO msg="http request" request.method=GET request.path=/orders/42 request.ip=192.0.2.1 request.user_agent="" request.id=req-1 response.status=200 response.bytes=4
+	// level=DEBUG msg="http request" request.method=GET request.path=/orders/99 request.ip=192.0.2.1 request.user_agent="" request.id=req-2 response.status=404 response.bytes=19
 }

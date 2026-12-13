@@ -174,7 +174,10 @@ func Redact(keys ...string) Formatter {
 }
 
 // FormatErrors turns error values into a group with the error message and
-// its Go type. An error that is itself a [slog.LogValuer] is logged through
+// its Go type. The standard library's plain errors, from errors.New,
+// fmt.Errorf and errors.Join, say nothing by their type: for those the group
+// names the first error wrapped inside that has a type of its own, and has
+// no type when there is none. An error that is itself a [slog.LogValuer] is logged through
 // LogValue and never reaches a formatter. When such an error is wrapped
 // deeper in the chain, for example by fmt.Errorf with %w, the group also
 // carries the members of the group it logs as, so structured details such as
@@ -182,9 +185,9 @@ func Redact(keys ...string) Formatter {
 // provides the message and type.
 func FormatErrors() Formatter {
 	return ForType(func(err error) slog.Value {
-		attrs := []slog.Attr{
-			slog.String("message", err.Error()),
-			slog.String("type", fmt.Sprintf("%T", err)),
+		attrs := []slog.Attr{slog.String("message", err.Error())}
+		if t := errorType(err); t != "" {
+			attrs = append(attrs, slog.String("type", t))
 		}
 		if lv := wrappedLogValuer(err); lv != nil {
 			// AnyValue(...).Resolve recovers a panicking LogValue, as
@@ -199,6 +202,39 @@ func FormatErrors() Formatter {
 		}
 		return slog.GroupValue(attrs...)
 	})
+}
+
+// plainErrorTypes are the standard library's anonymous error types.
+var plainErrorTypes = map[string]bool{
+	"*errors.errorString": true,
+	"*errors.joinError":   true,
+	"*fmt.wrapError":      true,
+	"*fmt.wrapErrors":     true,
+}
+
+// errorType returns the Go type of the first error in the chain of err, depth
+// first, that is not one of plainErrorTypes, or "" when all of them are.
+func errorType(err error) string {
+	for err != nil {
+		t := fmt.Sprintf("%T", err)
+		if !plainErrorTypes[t] {
+			return t
+		}
+		switch u := err.(type) {
+		case interface{ Unwrap() error }:
+			err = u.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, e := range u.Unwrap() {
+				if t := errorType(e); t != "" {
+					return t
+				}
+			}
+			return ""
+		default:
+			return ""
+		}
+	}
+	return ""
 }
 
 // wrappedLogValuer returns the first error in the chain of err that is a
@@ -236,5 +272,13 @@ func FormatTimes(layout string, loc *time.Location) Formatter {
 			t = t.In(loc)
 		}
 		return slog.StringValue(t.Format(layout))
+	})
+}
+
+// FormatDurations writes durations as text, such as "1.5ms", in place of the
+// integer nanoseconds that [slog.JSONHandler] writes.
+func FormatDurations() Formatter {
+	return ForKind(slog.KindDuration, func(v slog.Value) slog.Value {
+		return slog.StringValue(v.Duration().String())
 	})
 }

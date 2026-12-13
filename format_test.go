@@ -48,7 +48,7 @@ func TestFormatErrors(t *testing.T) {
 	var buf bytes.Buffer
 	newFormatLogger(&buf, FormatErrors()).Error("failed", "err", fs.ErrNotExist, "other", errors.New("x"))
 	got := buf.String()
-	if !strings.Contains(got, `err.message="file does not exist" err.type=*errors.errorString`) {
+	if !strings.Contains(got, `err.message="file does not exist" other.message=x`) || strings.Contains(got, "type=") {
 		t.Fatalf("output = %q", got)
 	}
 }
@@ -86,11 +86,11 @@ func TestFormatErrorsKeepsWrappedLogValuer(t *testing.T) {
 		want string
 	}{
 		{"direct", inner, `err.message="not found" err.code=USER_NOT_FOUND`},
-		{"wrapped", fmt.Errorf("handler: %w", inner), `err.message="handler: not found" err.type=*fmt.wrapError err.code=USER_NOT_FOUND`},
-		{"joined", errors.Join(errors.New("first"), inner), `err.type=*errors.joinError err.code=USER_NOT_FOUND`},
-		{"scalar", fmt.Errorf("w: %w", scalarError{}), `err.message="w: scalar" err.type=*fmt.wrapError`},
-		{"panicking", fmt.Errorf("w: %w", panickingError{}), `err.message="w: panicking" err.type=*fmt.wrapError`},
-		{"joined plain", errors.Join(errors.New("a"), errors.New("b")), `err.message="a\nb" err.type=*errors.joinError`},
+		{"wrapped", fmt.Errorf("handler: %w", inner), `err.message="handler: not found" err.type=sl.structuredError err.code=USER_NOT_FOUND`},
+		{"joined", errors.Join(errors.New("first"), inner), `err.type=sl.structuredError err.code=USER_NOT_FOUND`},
+		{"scalar", fmt.Errorf("w: %w", scalarError{}), `err.message="w: scalar" err.type=sl.scalarError`},
+		{"panicking", fmt.Errorf("w: %w", panickingError{}), `err.message="w: panicking" err.type=sl.panickingError`},
+		{"joined plain", errors.Join(errors.New("a"), errors.New("b")), `err.message="a\nb"`},
 		{"nil unwrap", emptyWrapper{}, `err.message=empty err.type=sl.emptyWrapper`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,6 +104,23 @@ func TestFormatErrorsKeepsWrappedLogValuer(t *testing.T) {
 				t.Fatalf("output = %q, want one message and no scalar LogValue", got)
 			}
 		})
+	}
+}
+
+func TestFormatErrorsOmitsPlainType(t *testing.T) {
+	var buf bytes.Buffer
+	newFormatLogger(&buf, FormatErrors()).Error("failed", "err", errors.Join(errors.New("a"), fmt.Errorf("b: %w", errors.New("c"))))
+	if got := buf.String(); strings.Contains(got, "err.type") {
+		t.Fatalf("output = %q, want no type for plain errors", got)
+	}
+}
+
+func TestFormatDurations(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(NewFormatHandler(slog.NewJSONHandler(&buf, nil), FormatDurations()))
+	logger.Info("x", "took", 1500*time.Microsecond, slog.Group("g", "ttl", time.Hour))
+	if got := buf.String(); !strings.Contains(got, `"took":"1.5ms","g":{"ttl":"1h0m0s"}`) {
+		t.Fatalf("output = %q", got)
 	}
 }
 

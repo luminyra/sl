@@ -1,8 +1,11 @@
 package sl
 
 import (
+	"context"
 	"log/slog"
+	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -17,6 +20,10 @@ type HTTPConfig struct {
 	// Skip, when set, reports requests that must not be logged, such as
 	// health checks.
 	Skip func(r *http.Request) bool
+	// ClientIP returns the address logged as request.ip, such as the one a
+	// trusted proxy reports. Nil means the host of RemoteAddr, without the
+	// port.
+	ClientIP func(r *http.Request) string
 }
 
 // StatusLevel is the default [HTTPConfig.Level]: Info below 400, Warn for 4xx
@@ -32,14 +39,30 @@ func StatusLevel(status int) slog.Level {
 	}
 }
 
+// ServerErrorLevel is an [HTTPConfig.Level] for APIs, where a 4xx answer is
+// the service working, such as refusing a wrong password: Info below 500
+// and Error for 5xx and above.
+func ServerErrorLevel(status int) slog.Level {
+	if status >= http.StatusInternalServerError {
+		return slog.LevelError
+	}
+	return slog.LevelInfo
+}
+
 // HTTPMiddleware returns net/http middleware that logs one record per request
 // to logger with cfg. The record is written after the handler returns; a
-// request whose handler panics is not logged. The response writer passed to
-// the handler supports [http.ResponseController] through Unwrap.
+// request whose handler panics is not logged. The pattern that a ServeMux
+// inside matched is set on the request too, for middleware outside to read.
+// The response writer passed to the handler supports
+// [http.ResponseController] through Unwrap.
 func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http.Handler {
 	levelOf := cfg.Level
 	if levelOf == nil {
 		levelOf = StatusLevel
+	}
+	clientIP := cfg.ClientIP
+	if clientIP == nil {
+		clientIP = remoteHost
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,35 +72,97 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 			}
 			start := time.Now()
 			rw := &responseWriter{ResponseWriter: w}
-			next.ServeHTTP(rw, r)
+			bag := &requestAttrs{Context: r.Context()}
+			inner := r.WithContext(bag)
+			next.ServeHTTP(rw, inner)
+			// A ServeMux inside sets the pattern on the copy; hand it back
+			// to the middleware outside, such as tracing that names spans
+			// after it.
+			r.Pattern = inner.Pattern
 
 			status := rw.statusCode()
 			level := levelOf(status)
 			if !logger.Enabled(r.Context(), level) {
 				return // skip building attributes for a record nobody keeps
 			}
-			reqAttrs := []slog.Attr{
-				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
-				slog.String("query", r.URL.RawQuery),
-				slog.String("ip", r.RemoteAddr),
-				slog.String("user_agent", r.UserAgent()),
+			reqAttrs := make([]slog.Attr, 0, 6)
+			reqAttrs = append(reqAttrs, slog.String("method", r.Method), slog.String("path", r.URL.Path))
+			if r.URL.RawQuery != "" {
+				reqAttrs = append(reqAttrs, slog.String("query", r.URL.RawQuery))
 			}
+			reqAttrs = append(reqAttrs, slog.String("ip", clientIP(r)), slog.String("user_agent", r.UserAgent()))
 			if cfg.RequestIDHeader != "" {
 				if id := r.Header.Get(cfg.RequestIDHeader); id != "" {
 					reqAttrs = append(reqAttrs, slog.String("id", id))
 				}
 			}
-			logger.LogAttrs(r.Context(), level, "http request",
-				slog.GroupAttrs("request", reqAttrs...),
-				slog.GroupAttrs("response",
-					slog.Int("status", status),
-					slog.Int64("bytes", rw.bytes),
-					slog.Duration("latency", time.Since(start)),
-				),
+			request := slog.GroupAttrs("request", reqAttrs...)
+			response := slog.GroupAttrs("response",
+				slog.Int("status", status),
+				slog.Int64("bytes", rw.bytes),
+				slog.Duration("latency", time.Since(start)),
 			)
+			if added := bag.take(); len(added) > 0 {
+				logger.LogAttrs(r.Context(), level, "http request", append(added, request, response)...)
+			} else {
+				logger.LogAttrs(r.Context(), level, "http request", request, response)
+			}
 		})
 	}
+}
+
+// remoteHost is the default [HTTPConfig.ClientIP].
+func remoteHost(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// AddRequestAttrs adds attributes to the record that HTTPMiddleware writes
+// for the request whose context ctx descends from, such as the caller that
+// an inner handler identified. It reports false, and does nothing, when ctx
+// belongs to no logged request. It is safe for concurrent use.
+func AddRequestAttrs(ctx context.Context, attrs ...slog.Attr) bool {
+	bag, ok := ctx.Value(requestAttrsKey{}).(*requestAttrs)
+	if !ok {
+		return false
+	}
+	bag.mu.Lock()
+	bag.attrs = append(bag.attrs, attrs...)
+	bag.mu.Unlock()
+	return true
+}
+
+type requestAttrsKey struct{}
+
+// requestAttrs collects the attributes added during one request. It is also
+// the request's context, which saves allocating a separate one. A handler
+// may hand its context to a goroutine that outlives it, hence the mutex.
+type requestAttrs struct {
+	context.Context
+	mu    sync.Mutex
+	attrs []slog.Attr
+}
+
+func (b *requestAttrs) Value(key any) any {
+	if key == (requestAttrsKey{}) {
+		return b
+	}
+	return b.Context.Value(key)
+}
+
+// take returns a copy of the attributes added so far, with room for two
+// more, or nil when there are none.
+func (b *requestAttrs) take() []slog.Attr {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.attrs) == 0 {
+		return nil
+	}
+	out := make([]slog.Attr, len(b.attrs), len(b.attrs)+2)
+	copy(out, b.attrs)
+	return out
 }
 
 // responseWriter records the status code and the number of body bytes.

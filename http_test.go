@@ -2,6 +2,7 @@ package sl
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"maps"
@@ -33,6 +34,42 @@ func TestHTTPLogsRequest(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
+	}
+}
+
+func TestHTTPClientIP(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	// httptest requests come from 192.0.2.1:1234.
+	if out := serveHTTP(t, HTTPConfig{}, ok, "/", nil); !strings.Contains(out, "request.ip=192.0.2.1 ") {
+		t.Errorf("default ip: %q", out)
+	}
+	cfg := HTTPConfig{ClientIP: func(r *http.Request) string { return r.Header.Get("X-Real-Ip") }}
+	if out := serveHTTP(t, cfg, ok, "/", http.Header{"X-Real-Ip": {"203.0.113.9"}}); !strings.Contains(out, "request.ip=203.0.113.9 ") {
+		t.Errorf("custom ip: %q", out)
+	}
+	if got := remoteHost(&http.Request{RemoteAddr: "@unix"}); got != "@unix" {
+		t.Errorf("remoteHost without port = %q", got)
+	}
+}
+
+func TestHTTPOmitsEmptyQuery(t *testing.T) {
+	if out := serveHTTP(t, HTTPConfig{}, func(http.ResponseWriter, *http.Request) {}, "/users", nil); strings.Contains(out, "request.query") {
+		t.Fatalf("empty query logged: %q", out)
+	}
+}
+
+func TestAddRequestAttrs(t *testing.T) {
+	out := serveHTTP(t, HTTPConfig{}, func(_ http.ResponseWriter, r *http.Request) {
+		if !AddRequestAttrs(r.Context(), slog.String("app.id", "a1")) {
+			t.Error("AddRequestAttrs = false inside a logged request")
+		}
+		AddRequestAttrs(r.Context(), slog.Int("n", 2))
+	}, "/", nil)
+	if !strings.Contains(out, `msg="http request" app.id=a1 n=2 request.method=GET`) {
+		t.Fatalf("output = %q", out)
+	}
+	if AddRequestAttrs(t.Context(), slog.String("k", "v")) {
+		t.Fatal("AddRequestAttrs = true outside a request")
 	}
 }
 
@@ -134,4 +171,41 @@ func BenchmarkHTTPMiddleware(b *testing.B) {
 			h.ServeHTTP(httptest.NewRecorder(), req)
 		}
 	})
+}
+
+func TestHTTPRequestContextKeepsParent(t *testing.T) {
+	type key struct{}
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, "v"))
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	h := HTTPMiddleware(slog.New(slog.DiscardHandler), HTTPConfig{})(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(key{}) != "v" {
+			t.Error("parent value lost")
+		}
+		child, stop := context.WithCancel(r.Context())
+		defer stop()
+		cancel()
+		<-child.Done() // cancellation of the request reaches derived contexts
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), req)
+}
+
+// Middleware outside, such as tracing, reads the pattern that a ServeMux
+// inside matched, though the mux saw a copy of the request.
+func TestHTTPPatternReachesOuterMiddleware(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /users/{id}", func(http.ResponseWriter, *http.Request) {})
+	logged := HTTPMiddleware(slog.New(slog.DiscardHandler), HTTPConfig{})(mux)
+	req := httptest.NewRequest(http.MethodGet, "/users/7", nil)
+	logged.ServeHTTP(httptest.NewRecorder(), req)
+	if req.Pattern != "GET /users/{id}" {
+		t.Fatalf("pattern = %q", req.Pattern)
+	}
+}
+
+func TestServerErrorLevel(t *testing.T) {
+	for status, want := range map[int]slog.Level{200: slog.LevelInfo, 401: slog.LevelInfo, 429: slog.LevelInfo, 500: slog.LevelError, 503: slog.LevelError} {
+		if got := ServerErrorLevel(status); got != want {
+			t.Errorf("ServerErrorLevel(%d) = %v, want %v", status, got, want)
+		}
+	}
 }

@@ -91,7 +91,7 @@ func main() {
 level=INFO msg="customer signed in" customer=alice password=*******
 level=WARN msg="retrying payment" attempt=1
 level=WARN msg="retrying payment" attempt=2
-level=ERROR msg="payment failed" err.message="gateway unavailable" err.type=*errors.errorString
+level=ERROR msg="payment failed" err.message="gateway unavailable"
 ```
 
 The password was masked, the third and fourth "retrying payment" records were sampled away, and the error was kept and expanded. `Chain` applies middleware from the outside in: the first one sees each record first.
@@ -101,6 +101,25 @@ The password was masked, the third and fourth "retrying payment" records were sa
 </p>
 
 ## Common tasks
+
+### Set up a service's logger
+
+```go
+type Config struct {
+	Log sl.Config `yaml:"log" env:"LOG"` // log.level and log.format, or LOG_LEVEL and LOG_FORMAT
+}
+
+logger := sl.New(os.Stdout, cfg.Log)
+```
+
+`New` writes JSON or text at the configured level, and applies what a production service wants anyway: values under common credential keys (`sl.SecretKeys`, such as `password`, `token` and `authorization`) are masked at any depth, errors become `{message, type}` groups, and durations are written as `1.5ms`. Pass middleware to add to it, such as trace IDs or more keys to mask; it runs before those defaults, so they cover what it adds:
+
+```go
+logger := sl.New(os.Stdout, cfg.Log,
+	addTraceIDs,
+	sl.FormatMiddleware(sl.Redact("admin_token")),
+)
+```
 
 ### Hide secrets
 
@@ -116,6 +135,7 @@ handler = sl.NewFormatHandler(handler, sl.Redact("password", "token", "authoriza
 handler = sl.NewFormatHandler(handler,
 	sl.FormatErrors(),                          // errors become {message, type, ...}
 	sl.FormatTimes(time.RFC3339, time.UTC),     // times become UTC strings
+	sl.FormatDurations(),                       // durations become "1.5ms", not nanoseconds
 	sl.ForType(func(c Customer) slog.Value {        // your own types
 		return slog.GroupValue(slog.Int("id", c.ID))
 	}),
@@ -123,7 +143,7 @@ handler = sl.NewFormatHandler(handler,
 )
 ```
 
-`ForKind` matches by `slog.Kind`, and any `func(groups []string, a slog.Attr) (slog.Value, bool)` is a `Formatter`. When an error wraps one that implements `slog.LogValuer`, such as an `errs.Error` wrapped with `fmt.Errorf`, `FormatErrors` adds the members of that error's group, so its code and stack trace survive the wrapping.
+`ForKind` matches by `slog.Kind`, and any `func(groups []string, a slog.Attr) (slog.Value, bool)` is a `Formatter`. When an error wraps one that implements `slog.LogValuer`, such as an `errs.Error` wrapped with `fmt.Errorf`, `FormatErrors` adds the members of that error's group, so its code and stack trace survive the wrapping. The type names the first error in the chain with a type of its own: `*errors.errorString`, `*fmt.wrapError` and the other plain standard-library types are skipped, and a chain of only those has no type.
 
 ### Sample noisy logs without losing errors
 
@@ -169,7 +189,21 @@ logged := sl.HTTPMiddleware(logger, sl.HTTPConfig{
 http.ListenAndServe(":8080", logged)
 ```
 
-Each request produces one record with `request.method`, `request.path`, `request.query`, `request.ip`, `request.user_agent`, `response.status`, `response.bytes` and `response.latency`. Responses below 400 log at Info, 4xx at Warn and 5xx at Error; set `HTTPConfig.Level` to change that.
+Each request produces one record with `request.method`, `request.path`, `request.query` (when there is one), `request.ip`, `request.user_agent`, `response.status`, `response.bytes` and `response.latency`. Responses below 400 log at Info, 4xx at Warn and 5xx at Error; set `HTTPConfig.Level` to change that, such as to `sl.ServerErrorLevel` for an API, where a 4xx is the service refusing a bad request rather than a warning, and only 5xx logs at Error.
+
+`request.ip` is the host of `RemoteAddr`, without the port. Behind a reverse proxy, set `HTTPConfig.ClientIP` to the function that finds the real client among the addresses your trusted proxies report.
+
+What the handler learns about the request, such as who the caller is, can go on the same record:
+
+```go
+func handle(w http.ResponseWriter, r *http.Request) {
+	user := authenticate(r)
+	sl.AddRequestAttrs(r.Context(), slog.String("user.id", user.ID))
+	// ...
+}
+```
+
+The attributes come first in the record, before `request` and `response`. They reach the record from any context derived from the request's, including one handed to an in-process gRPC call.
 
 ### Write your own middleware
 
@@ -197,8 +231,8 @@ Measured with the benchmarks in this repository (`make bench`; Go 1.27.4, linux/
 | … wrapped in `NewFormatHandler`, nothing to rewrite | 512 ns | 1 (a group in the record) |
 | … with `Redact` and `FormatErrors` rewriting values | 800 ns | 5 |
 | `net/http` handler alone | 345 ns | 10 |
-| … wrapped in `HTTPMiddleware`, logging | 1.11 µs | 13 |
-| … wrapped in `HTTPMiddleware`, level disabled | 399 ns | 11 |
+| … wrapped in `HTTPMiddleware`, logging | 1.05 µs | 15 |
+| … wrapped in `HTTPMiddleware`, level disabled | 379 ns | 13 |
 | Sampling away a record | 194 ns | 0 |
 
 The format handler copies a record only when a formatter changes something, and the HTTP middleware checks the level before building any attribute.
@@ -207,10 +241,11 @@ The format handler copies a record only when a formatter changes something, and 
 
 | Task | API |
 | --- | --- |
+| Set up a logger | `New`, `Config`, `Format`, `JSON`, `Text`, `SecretKeys` |
 | Compose handlers | `Chain`, `Middleware`, `Router`, `Route`, `Failover` |
-| Format attributes | `NewFormatHandler`, `FormatMiddleware`, `Formatter`, `Redact`, `FormatErrors`, `FormatTimes`, `ForKey`, `ForKind`, `ForType` |
+| Format attributes | `NewFormatHandler`, `FormatMiddleware`, `Formatter`, `Redact`, `FormatErrors`, `FormatTimes`, `FormatDurations`, `ForKey`, `ForKind`, `ForType` |
 | Sample records | `NewSampleHandler`, `SampleMiddleware`, `Sampler`, `UniformSampler`, `ThresholdSampler`, `LevelAtLeast`, `AllOf`, `AnyOf` |
-| HTTP | `HTTPMiddleware`, `HTTPConfig`, `StatusLevel` |
+| HTTP | `HTTPMiddleware`, `HTTPConfig`, `StatusLevel`, `ServerErrorLevel`, `AddRequestAttrs` |
 
 The full reference with runnable examples is on [pkg.go.dev](https://pkg.go.dev/github.com/luminyra/sl). Run the [payment and HTTP request logging examples](example_test.go) with `make examples`.
 
