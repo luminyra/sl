@@ -20,6 +20,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `FormatErrors` names the first error in the chain with a type of its own, skipping the standard library's plain `*errors.errorString`, `*fmt.wrapError`, `*fmt.wrapErrors` and `*errors.joinError`; a chain of only those has no `type`.
 - `HTTPMiddleware` makes two more allocations per request, for the request copy and the context that carries request attributes.
 - **Behavior change:** `Redact` matches keys without regard to case, so the `authorization`, `cookie` and `set-cookie` entries of `SecretKeys` also mask `http.Header` names such as `Authorization` and `Set-Cookie`. Lookups use a set built once, without allocating for ASCII keys.
+- **Behavior change:** `HTTPMiddleware` logs the values of query parameters named in `SecretKeys`, such as `access_token`, as `*******` in `request.query`.
 
 ### Fixed
 

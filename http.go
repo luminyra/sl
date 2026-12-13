@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -50,7 +52,10 @@ func ServerErrorLevel(status int) slog.Level {
 }
 
 // HTTPMiddleware returns net/http middleware that logs one record per request
-// to logger with cfg. The record is written after the handler returns; a
+// to logger with cfg. Query parameters named in [SecretKeys], such as
+// access_token, in any case, are logged with "*******" as their value; the
+// keys are read when HTTPMiddleware is called. The record is written after
+// the handler returns; a
 // request whose handler panics is not logged. The pattern that a ServeMux
 // inside matched is set on the request too, for middleware outside to read.
 // The response writer passed to the handler supports
@@ -63,6 +68,10 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 	clientIP := cfg.ClientIP
 	if clientIP == nil {
 		clientIP = remoteHost
+	}
+	secrets := make(map[string]struct{}, len(SecretKeys))
+	for _, k := range SecretKeys {
+		secrets[strings.ToLower(k)] = struct{}{}
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +97,7 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 			reqAttrs := make([]slog.Attr, 0, 6)
 			reqAttrs = append(reqAttrs, slog.String("method", r.Method), slog.String("path", r.URL.Path))
 			if r.URL.RawQuery != "" {
-				reqAttrs = append(reqAttrs, slog.String("query", r.URL.RawQuery))
+				reqAttrs = append(reqAttrs, slog.String("query", redactQuery(secrets, r.URL.RawQuery)))
 			}
 			reqAttrs = append(reqAttrs, slog.String("ip", clientIP(r)), slog.String("user_agent", r.UserAgent()))
 			if cfg.RequestIDHeader != "" {
@@ -109,6 +118,41 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 			}
 		})
 	}
+}
+
+// redactQuery returns the raw query with the values of the parameters in
+// secrets replaced by "*******", keeping everything else as it was. It
+// allocates only when it replaces a value.
+func redactQuery(secrets map[string]struct{}, query string) string {
+	var b strings.Builder
+	start := 0 // query[start:] is not yet in b
+	for rest, offset := query, 0; rest != ""; {
+		pair, next, _ := strings.Cut(rest, "&")
+		end := offset + len(pair)
+		if key, value, ok := strings.Cut(pair, "="); ok && value != "" && containsFold(secrets, unescapeKey(key)) {
+			b.WriteString(query[start : end-len(value)])
+			b.WriteString("*******")
+			start = end
+		}
+		rest, offset = next, end+1
+	}
+	if start == 0 {
+		return query
+	}
+	b.WriteString(query[start:])
+	return b.String()
+}
+
+// unescapeKey decodes a query parameter name, or returns it as is when it
+// has nothing to decode or is malformed.
+func unescapeKey(key string) string {
+	if !strings.ContainsAny(key, "%+") {
+		return key
+	}
+	if k, err := url.QueryUnescape(key); err == nil {
+		return k
+	}
+	return key
 }
 
 // remoteHost is the default [HTTPConfig.ClientIP].

@@ -52,6 +52,27 @@ func TestHTTPClientIP(t *testing.T) {
 	}
 }
 
+func TestHTTPRedactsSecretQuery(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	out := serveHTTP(t, HTTPConfig{}, ok, "/ws?room=1&Access_Token=abc&token=&page=2&client%5Fsecret=s&code", nil)
+	if want := `request.query="room=1&Access_Token=*******&token=&page=2&client%5Fsecret=*******&code"`; !strings.Contains(out, want) {
+		t.Fatalf("missing %q in %q", want, out)
+	}
+	for _, tt := range []struct{ query, expected string }{
+		{"id=1&page=2", "id=1&page=2"},
+		{"token=a", "token=*******"},
+		{"a=1&token=b", "a=1&token=*******"},
+		{"token=a&token=b", "token=*******&token=*******"},
+		{"bad%zz=1&password=x", "bad%zz=1&password=*******"},
+		{"&&password=x&", "&&password=*******&"},
+	} {
+		secrets := map[string]struct{}{"token": {}, "password": {}}
+		if got := redactQuery(secrets, tt.query); got != tt.expected {
+			t.Errorf("redactQuery(%q) = %q, expected %q", tt.query, got, tt.expected)
+		}
+	}
+}
+
 func TestHTTPOmitsEmptyQuery(t *testing.T) {
 	if out := serveHTTP(t, HTTPConfig{}, func(http.ResponseWriter, *http.Request) {}, "/users", nil); strings.Contains(out, "request.query") {
 		t.Fatalf("empty query logged: %q", out)

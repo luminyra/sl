@@ -39,7 +39,8 @@ type Config struct {
 }
 
 // SecretKeys are attribute keys that commonly hold credentials. [New]
-// redacts them at any depth and in any case.
+// redacts them at any depth and in any case, and [HTTPMiddleware] masks
+// query parameters with these names.
 var SecretKeys = []string{
 	"password", "new_password", "passwd", "secret", "client_secret",
 	"token", "access_token", "refresh_token", "id_token",
