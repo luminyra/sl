@@ -22,6 +22,16 @@ func TestNewDefaults(t *testing.T) {
 	}
 }
 
+func TestNewRedactsHeaderCase(t *testing.T) {
+	var out bytes.Buffer
+	New(&out, Config{}).Info("x", slog.Group("header", "Authorization", "Bearer abc", "Set-Cookie", "sid=1"), "Password", "p")
+	got := out.String()
+	want := `"header":{"Authorization":"*******","Set-Cookie":"*******"},"Password":"*******"`
+	if !strings.Contains(got, want) {
+		t.Fatalf("output = %s", got)
+	}
+}
+
 func TestNewTextAndLevel(t *testing.T) {
 	var out bytes.Buffer
 	New(&out, Config{Level: slog.LevelDebug, Format: Text}).Debug("x", "secret", "s")

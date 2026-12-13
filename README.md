@@ -127,7 +127,7 @@ logger := sl.New(os.Stdout, cfg.Log,
 handler = sl.NewFormatHandler(handler, sl.Redact("password", "token", "authorization"))
 ```
 
-`Redact` matches keys at any depth, including inside groups and attributes added with `Logger.With`.
+`Redact` matches keys at any depth, including inside groups and attributes added with `Logger.With`, and without regard to case, so `authorization` also masks a header logged as `Authorization`. It looks at attributes and groups only: the fields of a struct or map logged with `slog.Any` are not searched, so log such values as groups, or give their type a `LogValue` method, when they may hold secrets.
 
 ### Format values your way
 

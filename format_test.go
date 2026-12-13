@@ -45,6 +45,49 @@ func TestRedactAtAnyDepth(t *testing.T) {
 	}
 }
 
+func TestRedactIgnoresCase(t *testing.T) {
+	var buf bytes.Buffer
+	logger := newFormatLogger(&buf, Redact("authorization", "Set-Cookie", "café_key"))
+	long := strings.Repeat("x", maxFoldKey) + "_Authorization"
+	logger.Info("x",
+		slog.Group("header", "Authorization", "Bearer abc", "SET-COOKIE", "sid=1", "Accept", "*/*"),
+		"CAFÉ_KEY", "k1", "authorization", "lower", "user", "ann", long, "kept",
+	)
+	got := buf.String()
+	for _, leak := range []string{"Bearer", "sid=1", "k1", "lower"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q leaked: %q", leak, got)
+		}
+	}
+	for _, want := range []string{"header.Authorization=*******", "header.SET-COOKIE=*******", "header.Accept=*/*", "CAFÉ_KEY=*******", "user=ann", long + "=kept"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+}
+
+func TestRedactIgnoresCaseWithoutAllocating(t *testing.T) {
+	redact := Redact(SecretKeys...)
+	attrs := []slog.Attr{slog.String("Authorization", "a"), slog.String("User-Agent", "b"), slog.String("password", "c")}
+	allocs := testing.AllocsPerRun(100, func() {
+		for _, a := range attrs {
+			redact(nil, a)
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("allocs = %v, expected 0", allocs)
+	}
+}
+
+func TestRedactLongKey(t *testing.T) {
+	long := strings.Repeat("k", maxFoldKey+1)
+	var buf bytes.Buffer
+	newFormatLogger(&buf, Redact(long)).Info("x", strings.ToUpper(long), "v")
+	if got := buf.String(); !strings.Contains(got, "=*******") {
+		t.Fatalf("output = %q", got)
+	}
+}
+
 func TestFormatErrors(t *testing.T) {
 	var buf bytes.Buffer
 	newFormatLogger(&buf, FormatErrors()).Error("failed", "err", fs.ErrNotExist, "other", errors.New("x"))
@@ -179,6 +222,15 @@ func BenchmarkFormatHandler(b *testing.B) {
 		logger := slog.New(NewFormatHandler(slog.NewJSONHandler(io.Discard, nil), Redact("password", "token"), FormatErrors()))
 		for b.Loop() {
 			logger.Info("login", attrs...)
+		}
+	})
+	b.Run("New", func(b *testing.B) {
+		// The defaults of New match keys against all of SecretKeys, in
+		// any case.
+		headers := []any{"user", "alice", "password", "secret", slog.Group("header", "Authorization", "Bearer t", "User-Agent", "curl", "Accept", "*/*")}
+		logger := New(io.Discard, Config{})
+		for b.Loop() {
+			logger.Info("login", headers...)
 		}
 	})
 }

@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/luminyra/coll"
 )
@@ -168,14 +170,58 @@ func ForType[T any](fn func(T) slog.Value) Formatter {
 }
 
 // Redact replaces the values of the given keys with "*******" at any depth.
+// Keys match without regard to case, so "authorization" also covers
+// "Authorization", the form [net/http.Header] uses. Only attributes and
+// groups are searched: values logged with [slog.Any], such as structs and
+// maps, are not looked into.
 func Redact(keys ...string) Formatter {
-	keys = coll.Uniq(keys)
+	set := make(map[string]struct{}, len(keys))
+	for _, k := range keys {
+		set[strings.ToLower(k)] = struct{}{}
+	}
 	return func(_ []string, a slog.Attr) (slog.Value, bool) {
-		if !slices.Contains(keys, a.Key) {
+		if !containsFold(set, a.Key) {
 			return a.Value, false
 		}
 		return slog.StringValue("*******"), true
 	}
+}
+
+// maxFoldKey is the longest key that containsFold lowercases on the stack.
+const maxFoldKey = 64
+
+// containsFold reports whether set, whose keys are lowercase, holds key in
+// any case. It allocates only for keys longer than maxFoldKey or with
+// non-ASCII bytes, which attribute keys rarely are.
+func containsFold(set map[string]struct{}, key string) bool {
+	if _, ok := set[key]; ok {
+		return true
+	}
+	if len(key) > maxFoldKey {
+		_, ok := set[strings.ToLower(key)]
+		return ok
+	}
+	var buf [maxFoldKey]byte
+	lower := buf[:len(key)]
+	hasUpper := false
+	for i := range len(key) {
+		c := key[i]
+		if c >= utf8.RuneSelf {
+			_, ok := set[strings.ToLower(key)]
+			return ok
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+			hasUpper = true
+		}
+		lower[i] = c
+	}
+	if !hasUpper {
+		return false
+	}
+	// The compiler looks the key up without copying the bytes to a string.
+	_, ok := set[string(lower)]
+	return ok
 }
 
 // FormatErrors turns error values into a group with the error message and
