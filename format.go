@@ -79,10 +79,13 @@ func (h *formatHandler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
+	// Clip the result too: append may grow the array with room to spare,
+	// and format relies on h.groups having none, so that every Handle call
+	// appends to a buffer of its own.
 	return &formatHandler{
 		next:       h.next.WithGroup(name),
 		formatters: h.formatters,
-		groups:     append(slices.Clip(h.groups), name),
+		groups:     slices.Clip(append(slices.Clip(h.groups), name)),
 	}
 }
 

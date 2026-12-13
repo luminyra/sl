@@ -20,6 +20,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `FormatErrors` names the first error in the chain with a type of its own, skipping the standard library's plain `*errors.errorString`, `*fmt.wrapError`, `*fmt.wrapErrors` and `*errors.joinError`; a chain of only those has no `type`.
 - `HTTPMiddleware` makes two more allocations per request, for the request copy and the context that carries request attributes.
 
+### Fixed
+
+- A format handler under three or more `WithGroup` calls no longer races when records are logged concurrently: the group path could keep spare capacity, so concurrent `Handle` calls appended to one shared array and a `Formatter` could see another goroutine's group names.
+
 ## [0.1.1] - 2026-12-09
 
 ### Changed

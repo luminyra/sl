@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -217,5 +218,43 @@ func TestUnchangedRecordsPassThrough(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}
+	}
+}
+
+// TestDeepGroupsConcurrentHandle logs from many goroutines through a handler
+// with three groups, where growing the group path from two to three names
+// used to leave spare capacity that format then appended to in place. Run
+// it with -race.
+func TestDeepGroupsConcurrentHandle(t *testing.T) {
+	var mu sync.Mutex
+	paths := make(map[string]bool)
+	record := func(groups []string, a slog.Attr) (slog.Value, bool) {
+		if a.Value.Kind() != slog.KindGroup {
+			path := strings.Join(append(slices.Clone(groups), a.Key), ".")
+			mu.Lock()
+			paths[path] = true
+			mu.Unlock()
+		}
+		return a.Value, false
+	}
+	logger := slog.New(NewFormatHandler(slog.NewJSONHandler(io.Discard, nil), record)).
+		WithGroup("a").WithGroup("b").WithGroup("c")
+	var wg sync.WaitGroup
+	for i := range 8 {
+		key := fmt.Sprintf("g%d", i)
+		wg.Go(func() {
+			for range 200 {
+				logger.Info("x", slog.Group(key, "k", 1))
+			}
+		})
+	}
+	wg.Wait()
+	for i := range 8 {
+		if want := fmt.Sprintf("a.b.c.g%d.k", i); !paths[want] {
+			t.Errorf("missing path %q in %v", want, paths)
+		}
+	}
+	if len(paths) != 8 {
+		t.Errorf("paths = %v, expected 8", paths)
 	}
 }
