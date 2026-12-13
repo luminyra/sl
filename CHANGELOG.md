@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Released as `v0.2.0`.
+
 ### Added
 
 - `New` builds a service's logger from a `Config` (level and JSON or text format, with tags for conf and YAML), masking `SecretKeys`, formatting errors and writing durations as text.
