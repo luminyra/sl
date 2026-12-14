@@ -16,6 +16,9 @@ import (
 type HTTPConfig struct {
 	// Level returns the level for a response status. Nil means StatusLevel.
 	Level func(status int) slog.Level
+	// Quiet writes only the records whose level is above Info, those of
+	// requests that warn or fail, for a program that keeps no access log.
+	Quiet bool
 	// RequestIDHeader names the request header logged as request.id, such as
 	// "X-Request-Id". Empty disables it.
 	RequestIDHeader string
@@ -67,7 +70,7 @@ func ServerErrorLevel(status int) slog.Level {
 // request too, for middleware outside to read. The response writer passed to
 // the handler supports [http.ResponseController] through Unwrap.
 func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http.Handler {
-	l := &httpLogger{logger: logger, levelOf: cfg.Level, clientIP: cfg.ClientIP, requestID: cfg.RequestIDHeader}
+	l := &httpLogger{logger: logger, levelOf: cfg.Level, quiet: cfg.Quiet, clientIP: cfg.ClientIP, requestID: cfg.RequestIDHeader}
 	if l.levelOf == nil {
 		l.levelOf = StatusLevel
 	}
@@ -120,6 +123,7 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 type httpLogger struct {
 	logger    *slog.Logger
 	levelOf   func(status int) slog.Level
+	quiet     bool
 	clientIP  func(r *http.Request) string
 	requestID string
 	secrets   map[string]struct{}
@@ -166,7 +170,7 @@ func (l *httpLogger) log(r *http.Request, st *requestState, start time.Time, pan
 		level = l.levelOf(http.StatusInternalServerError)
 	}
 	ctx := r.Context()
-	if !l.logger.Enabled(ctx, level) {
+	if l.quiet && level <= slog.LevelInfo || !l.logger.Enabled(ctx, level) {
 		return // skip building attributes for a record nobody keeps
 	}
 	all := make([]slog.Attr, 0, requestAttrCap+responseAttrCap)

@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+Released as `v0.4.0`.
+
+### Added
+
+- `HTTPConfig.Quiet` writes only the records above Info, for a program that keeps no access log.
+
 ## [0.3.0] - 2026-12-14
 
 Released as `v0.3.0`.
