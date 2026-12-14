@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Behavior change:** `HTTPMiddleware` logs a request whose handler panics, with `response.status` 500 unless a status was already sent, at the level for 500, and with a `panic` attribute, then re-panics with the same value so a recovering middleware outside, such as `trans.Recover`, still handles it with the original stack. A handler that calls `runtime.Goexit` is logged too. A panic with `http.ErrAbortHandler`, which `httputil.ReverseProxy` raises when a client disconnects mid-response, is logged with the status already sent, or 499 when none was, at that status's level and with `response.aborted=true` instead of `panic`. Before, such requests were not logged.
+- `HTTPMiddleware` makes two fewer allocations per logged request and one fewer at a disabled level: the response writer and the request context share one allocation, and the request and response groups share one attribute array. The output is unchanged.
+
 ## [0.2.0] - 2026-12-14
 
 Released as `v0.2.0`.

@@ -55,23 +55,28 @@ func ServerErrorLevel(status int) slog.Level {
 // to logger with cfg. Query parameters named in [SecretKeys], such as
 // access_token, in any case, are logged with "*******" as their value; the
 // keys are read when HTTPMiddleware is called. The record is written after
-// the handler returns; a
-// request whose handler panics is not logged. The pattern that a ServeMux
-// inside matched is set on the request too, for middleware outside to read.
-// The response writer passed to the handler supports
-// [http.ResponseController] through Unwrap.
+// the handler returns. When the handler panics, the record is written with
+// status 500, unless a status was already sent, at the level cfg.Level gives
+// 500, and with a "panic" attribute holding the panic value; then the panic
+// continues, so a recovering middleware outside still sees it with the
+// original stack. A handler that panics with [http.ErrAbortHandler], as
+// httputil.ReverseProxy does when a client disconnects mid-response, is
+// not a crash: its record has the status already sent, or 499 when none
+// was, the level for that status, and an "aborted" attribute instead of
+// "panic". The pattern that a ServeMux inside matched is set on the
+// request too, for middleware outside to read. The response writer passed to
+// the handler supports [http.ResponseController] through Unwrap.
 func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http.Handler {
-	levelOf := cfg.Level
-	if levelOf == nil {
-		levelOf = StatusLevel
+	l := &httpLogger{logger: logger, levelOf: cfg.Level, clientIP: cfg.ClientIP, requestID: cfg.RequestIDHeader}
+	if l.levelOf == nil {
+		l.levelOf = StatusLevel
 	}
-	clientIP := cfg.ClientIP
-	if clientIP == nil {
-		clientIP = remoteHost
+	if l.clientIP == nil {
+		l.clientIP = remoteHost
 	}
-	secrets := make(map[string]struct{}, len(SecretKeys))
+	l.secrets = make(map[string]struct{}, len(SecretKeys))
 	for _, k := range SecretKeys {
-		secrets[strings.ToLower(k)] = struct{}{}
+		l.secrets[strings.ToLower(k)] = struct{}{}
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,43 +85,122 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 				return
 			}
 			start := time.Now()
-			rw := &responseWriter{ResponseWriter: w}
-			bag := &requestAttrs{Context: r.Context()}
-			inner := r.WithContext(bag)
-			next.ServeHTTP(rw, inner)
+			// One allocation holds the response writer and the request's
+			// context, which carries the attributes AddRequestAttrs collects.
+			st := &requestState{responseWriter: responseWriter{ResponseWriter: w}}
+			st.attrs.Context = r.Context()
+			inner := r.WithContext(&st.attrs)
+			returned := false
+			defer func() {
+				if returned {
+					return
+				}
+				// The handler panicked or called runtime.Goexit. Recovering
+				// and panicking again inside this deferred call keeps the
+				// original frames on the stack for a recoverer outside.
+				v := recover()
+				r.Pattern = inner.Pattern
+				l.log(r, st, start, true, v)
+				if v != nil {
+					panic(v)
+				}
+			}()
+			next.ServeHTTP(&st.responseWriter, inner)
+			returned = true
 			// A ServeMux inside sets the pattern on the copy; hand it back
 			// to the middleware outside, such as tracing that names spans
 			// after it.
 			r.Pattern = inner.Pattern
-
-			status := rw.statusCode()
-			level := levelOf(status)
-			if !logger.Enabled(r.Context(), level) {
-				return // skip building attributes for a record nobody keeps
-			}
-			reqAttrs := make([]slog.Attr, 0, 6)
-			reqAttrs = append(reqAttrs, slog.String("method", r.Method), slog.String("path", r.URL.Path))
-			if r.URL.RawQuery != "" {
-				reqAttrs = append(reqAttrs, slog.String("query", redactQuery(secrets, r.URL.RawQuery)))
-			}
-			reqAttrs = append(reqAttrs, slog.String("ip", clientIP(r)), slog.String("user_agent", r.UserAgent()))
-			if cfg.RequestIDHeader != "" {
-				if id := r.Header.Get(cfg.RequestIDHeader); id != "" {
-					reqAttrs = append(reqAttrs, slog.String("id", id))
-				}
-			}
-			request := slog.GroupAttrs("request", reqAttrs...)
-			response := slog.GroupAttrs("response",
-				slog.Int("status", status),
-				slog.Int64("bytes", rw.bytes),
-				slog.Duration("latency", time.Since(start)),
-			)
-			if added := bag.take(); len(added) > 0 {
-				logger.LogAttrs(r.Context(), level, "http request", append(added, request, response)...)
-			} else {
-				logger.LogAttrs(r.Context(), level, "http request", request, response)
-			}
+			l.log(r, st, start, false, nil)
 		})
+	}
+}
+
+// httpLogger holds the settings of one HTTPMiddleware.
+type httpLogger struct {
+	logger    *slog.Logger
+	levelOf   func(status int) slog.Level
+	clientIP  func(r *http.Request) string
+	requestID string
+	secrets   map[string]struct{}
+}
+
+// requestState is the per-request state of HTTPMiddleware, allocated once.
+type requestState struct {
+	responseWriter
+	attrs requestAttrs
+}
+
+// Room for the attributes of the request and response groups, which share
+// one backing array.
+const (
+	requestAttrCap  = 6
+	responseAttrCap = 3
+)
+
+// log writes the record for a finished request. panicked reports a handler
+// that did not return; v is what it panicked with, or nil after
+// runtime.Goexit.
+// statusClientClosed is nginx's status for a request the client abandoned.
+const statusClientClosed = 499
+
+func (l *httpLogger) log(r *http.Request, st *requestState, start time.Time, panicked bool, v any) {
+	status := st.statusCode()
+	level := l.levelOf(status)
+	aborted := panicked && v == http.ErrAbortHandler
+	switch {
+	case aborted:
+		// The handler gave up on the response on purpose, as
+		// httputil.ReverseProxy does when the client or the upstream goes
+		// away mid-body. Log it as the status that was sent, or as 499,
+		// nginx's "client closed request", when none was, not as a crash.
+		if st.status == 0 {
+			status = statusClientClosed
+		}
+		level = l.levelOf(status)
+		panicked, v = false, nil
+	case panicked:
+		if st.status == 0 {
+			status = http.StatusInternalServerError
+		}
+		level = l.levelOf(http.StatusInternalServerError)
+	}
+	ctx := r.Context()
+	if !l.logger.Enabled(ctx, level) {
+		return // skip building attributes for a record nobody keeps
+	}
+	all := make([]slog.Attr, 0, requestAttrCap+responseAttrCap)
+	reqAttrs := all[:0:requestAttrCap]
+	reqAttrs = append(reqAttrs, slog.String("method", r.Method), slog.String("path", r.URL.Path))
+	if r.URL.RawQuery != "" {
+		reqAttrs = append(reqAttrs, slog.String("query", redactQuery(l.secrets, r.URL.RawQuery)))
+	}
+	reqAttrs = append(reqAttrs, slog.String("ip", l.clientIP(r)), slog.String("user_agent", r.UserAgent()))
+	if l.requestID != "" {
+		if id := r.Header.Get(l.requestID); id != "" {
+			reqAttrs = append(reqAttrs, slog.String("id", id))
+		}
+	}
+	respAttrs := append(all[requestAttrCap:requestAttrCap],
+		slog.Int("status", status),
+		slog.Int64("bytes", st.bytes),
+		slog.Duration("latency", time.Since(start)),
+	)
+	if aborted {
+		respAttrs = append(respAttrs, slog.Bool("aborted", true))
+	}
+	request := slog.GroupAttrs("request", reqAttrs...)
+	response := slog.GroupAttrs("response", respAttrs...)
+	added := st.attrs.take()
+	switch {
+	case panicked && v != nil && len(added) > 0:
+		l.logger.LogAttrs(ctx, level, "http request", append(added, request, response, slog.Any("panic", v))...)
+	case panicked && v != nil:
+		l.logger.LogAttrs(ctx, level, "http request", request, response, slog.Any("panic", v))
+	case len(added) > 0:
+		l.logger.LogAttrs(ctx, level, "http request", append(added, request, response)...)
+	default:
+		l.logger.LogAttrs(ctx, level, "http request", request, response)
 	}
 }
 
@@ -196,7 +280,7 @@ func (b *requestAttrs) Value(key any) any {
 	return b.Context.Value(key)
 }
 
-// take returns a copy of the attributes added so far, with room for two
+// take returns a copy of the attributes added so far, with room for three
 // more, or nil when there are none.
 func (b *requestAttrs) take() []slog.Attr {
 	b.mu.Lock()
@@ -204,7 +288,7 @@ func (b *requestAttrs) take() []slog.Attr {
 	if len(b.attrs) == 0 {
 		return nil
 	}
-	out := make([]slog.Attr, len(b.attrs), len(b.attrs)+2)
+	out := make([]slog.Attr, len(b.attrs), len(b.attrs)+3)
 	copy(out, b.attrs)
 	return out
 }

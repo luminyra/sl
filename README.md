@@ -218,7 +218,7 @@ handler := sl.Chain(base, addRequestID, sl.FormatMiddleware(sl.Redact("token")))
 - Formatting runs on every attribute, including attributes inside groups and those added with `Logger.With` and `Logger.WithGroup`, so a secret cannot slip through a nested group.
 - Where a record goes to several handlers (`Router`, `Failover`), each handler receives its own clone, so one handler's changes cannot leak into another's.
 - Samplers run on the record as logged. Attributes added with `Logger.With` are already part of the handler, not the record.
-- `HTTPMiddleware` writes its record after the handler returns; a request whose handler panics is not logged. The response writer it passes on supports `http.ResponseController` and `http.Flusher`.
+- `HTTPMiddleware` writes its record after the handler returns. When the handler panics, it still writes the record, with `response.status` 500 unless a status was already sent, at the level `HTTPConfig.Level` gives 500, and with a `panic` attribute holding the panic value, then panics again with the same value. A recovering middleware outside, such as `trans.Recover`, still sees the panic, including `http.ErrAbortHandler`, and its stack still starts at the handler's frame, so put `HTTPMiddleware` inside it. With `trans.Recover` outside, the client receives the 500 that the record shows. A handler that calls `runtime.Goexit` is logged the same way, without the `panic` attribute. A panic with `http.ErrAbortHandler`, which `httputil.ReverseProxy` raises when a client goes away mid-response, is not a crash: the record keeps the status already sent, or 499 (nginx's "client closed request") when none was, takes that status's level, and has `response.aborted=true` instead of `panic`. The response writer it passes on supports `http.ResponseController` and `http.Flusher`.
 - Handlers from this package are safe for concurrent use whenever the handlers they wrap are.
 
 ## Performance
@@ -231,11 +231,11 @@ Measured with the benchmarks in this repository (`make bench`; Go 1.27.4, linux/
 | … wrapped in `NewFormatHandler`, nothing to rewrite | 512 ns | 1 (a group in the record) |
 | … with `Redact` and `FormatErrors` rewriting values | 800 ns | 5 |
 | `net/http` handler alone | 345 ns | 10 |
-| … wrapped in `HTTPMiddleware`, logging | 1.05 µs | 15 |
-| … wrapped in `HTTPMiddleware`, level disabled | 379 ns | 13 |
+| … wrapped in `HTTPMiddleware`, logging | 1.05 µs | 13 |
+| … wrapped in `HTTPMiddleware`, level disabled | 379 ns | 12 |
 | Sampling away a record | 194 ns | 0 |
 
-The format handler copies a record only when a formatter changes something, and the HTTP middleware checks the level before building any attribute.
+The format handler copies a record only when a formatter changes something, and the HTTP middleware checks the level before building any attribute. Per request, the middleware allocates its response writer and request context together, and the request and response groups share one array.
 
 ## API at a glance
 

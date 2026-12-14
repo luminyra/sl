@@ -3,11 +3,14 @@ package sl
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -228,5 +231,144 @@ func TestServerErrorLevel(t *testing.T) {
 		if got := ServerErrorLevel(status); got != want {
 			t.Errorf("ServerErrorLevel(%d) = %v, want %v", status, got, want)
 		}
+	}
+}
+
+// recoverOutside stands in for trans.Recover: it recovers the panic and
+// reports it with the stack seen at recovery.
+func recoverOutside(h http.Handler, got *any, stack *string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			*got = recover()
+			*stack = string(debug.Stack())
+			if *got != nil && w.(*httptest.ResponseRecorder).Code == http.StatusOK {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
+//go:noinline
+func panickingHandler(w http.ResponseWriter, r *http.Request) {
+	AddRequestAttrs(r.Context(), slog.String("user", "alice"))
+	panic("boom")
+}
+
+func TestHTTPLogsPanicAndRepanics(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /orders/{id}", panickingHandler)
+	var got any
+	var stack string
+	h := recoverOutside(HTTPMiddleware(logger, HTTPConfig{})(mux), &got, &stack)
+	req := httptest.NewRequest(http.MethodGet, "/orders/7", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if got != "boom" {
+		t.Fatalf("recovered %v, want the original panic value", got)
+	}
+	if !strings.Contains(stack, "panickingHandler") {
+		t.Errorf("the recoverer outside lost the original stack:\n%s", stack)
+	}
+	if req.Pattern != "GET /orders/{id}" {
+		t.Errorf("pattern = %q", req.Pattern)
+	}
+	out := buf.String()
+	for _, want := range []string{"level=ERROR", "user=alice", "request.path=/orders/7", "response.status=500", "response.bytes=0", "panic=boom"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+}
+
+func TestHTTPPanicAfterStatusKeepsIt(t *testing.T) {
+	var got any
+	var stack string
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	h := recoverOutside(HTTPMiddleware(logger, HTTPConfig{Level: ServerErrorLevel})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		w.Write([]byte("par"))
+		panic(errors.New("boom"))
+	})), &got, &stack)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/stream", nil))
+	if err, ok := got.(error); !ok || err.Error() != "boom" {
+		t.Fatalf("recovered %v, want the panic value unchanged", got)
+	}
+	out := buf.String()
+	for _, want := range []string{"level=ERROR", "response.status=202", "response.bytes=3", `panic=boom`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+}
+
+func TestHTTPPanicAtDisabledLevelStillRepanics(t *testing.T) {
+	var got any
+	var stack string
+	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError + 1}))
+	h := recoverOutside(HTTPMiddleware(logger, HTTPConfig{})(http.HandlerFunc(panickingHandler)), &got, &stack)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if got != "boom" {
+		t.Fatalf("recovered %v", got)
+	}
+}
+
+func TestHTTPGoexitIsLogged(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	h := HTTPMiddleware(logger, HTTPConfig{})(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		runtime.Goexit()
+	}))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/exit", nil))
+	}()
+	<-done
+	out := buf.String()
+	if !strings.Contains(out, "response.status=500") || strings.Contains(out, "panic=") {
+		t.Errorf("unexpected record %q", out)
+	}
+}
+
+func TestHTTPAbortHandler(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   []string
+	}{
+		{"after a status", http.StatusOK, []string{"level=INFO", "response.status=200", "response.bytes=3", "response.aborted=true"}},
+		{"before a status", 0, []string{"level=WARN", "response.status=499", "response.aborted=true"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got any
+			var stack string
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&buf, nil))
+			h := recoverOutside(HTTPMiddleware(logger, HTTPConfig{})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+					w.Write([]byte("par"))
+				}
+				panic(http.ErrAbortHandler)
+			})), &got, &stack)
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/stream", nil))
+			if got != http.ErrAbortHandler {
+				t.Fatalf("recovered %v, want http.ErrAbortHandler unchanged", got)
+			}
+			out := buf.String()
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q in %q", want, out)
+				}
+			}
+			if strings.Contains(out, "panic=") {
+				t.Errorf("an abort logged as a panic: %q", out)
+			}
+		})
 	}
 }

@@ -40,7 +40,9 @@
 // [HTTPMiddleware] logs one record per request. The zero [HTTPConfig] is
 // ready to use, and its Level function maps response statuses to levels,
 // [StatusLevel] by default. Handlers add attributes to the request's record
-// with [AddRequestAttrs].
+// with [AddRequestAttrs]. A request whose handler panics is logged with
+// status 500 and a panic attribute, and the panic continues to the
+// middleware outside.
 //
 // Where records fan out, each handler receives its own clone of the record.
 // Handlers returned by this package are safe for concurrent use when the
