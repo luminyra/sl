@@ -72,6 +72,34 @@ func ExampleHTTPMiddleware() {
 	// Output: level=WARN msg="http request" request.method=GET request.path=/orders/99 request.ip=192.0.2.1 request.user_agent="" response.status=404 response.bytes=19
 }
 
+// A handler that panics is logged as a 500 with the panic value, and the
+// panic goes on to the recovery outside. A handler that panics with
+// http.ErrAbortHandler is logged as the status it sent, with aborted, not as
+// a crash.
+func ExampleHTTPMiddleware_panic() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{ReplaceAttr: stable}))
+	handler := sl.HTTPMiddleware(logger, sl.HTTPConfig{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/boom":
+			panic("boom")
+		case "/abort":
+			fmt.Fprint(w, "partial")
+			panic(http.ErrAbortHandler)
+		}
+	}))
+	// serve stands in for the recovery outside the middleware, which answers
+	// the request after the middleware re-panics.
+	serve := func(path string) {
+		defer func() { recover() }()
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+	serve("/boom")
+	serve("/abort")
+	// Output:
+	// level=ERROR msg="http request" request.method=GET request.path=/boom request.ip=192.0.2.1 request.user_agent="" response.status=500 response.bytes=0 panic=boom
+	// level=INFO msg="http request" request.method=GET request.path=/abort request.ip=192.0.2.1 request.user_agent="" response.status=200 response.bytes=7 response.aborted=true
+}
+
 func ExampleHTTPMiddleware_custom() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug, ReplaceAttr: stable}))
 	mux := http.NewServeMux()
