@@ -87,7 +87,7 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 			start := time.Now()
 			// One allocation holds the response writer and the request's
 			// context, which carries the attributes AddRequestAttrs collects.
-			st := &requestState{responseWriter: responseWriter{ResponseWriter: w}}
+			st := &requestState{ResponseWriter: w}
 			st.attrs.Context = r.Context()
 			inner := r.WithContext(&st.attrs)
 			returned := false
