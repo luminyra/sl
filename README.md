@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/sl/logo.webp" alt="Stacked log slips with a charcoal redaction bar and a vermilion error marker." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/sl/logo-v5.webp" alt="A coral log slip routed out of an organizer." width="96" height="96">
 
 # sl
 
