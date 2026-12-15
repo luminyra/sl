@@ -76,6 +76,18 @@ func TestHTTPRedactsSecretQuery(t *testing.T) {
 	}
 }
 
+func TestHTTPConfigSecretKeys(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	out := serveHTTP(t, HTTPConfig{SecretKeys: []string{"Login_Hint"}}, ok, "/authorize?login_hint=ada&token=t&state=1", nil)
+	if want := `request.query="login_hint=*******&token=*******&state=1"`; !strings.Contains(out, want) {
+		t.Fatalf("missing %q in %q", want, out)
+	}
+	// The keys belong to that middleware alone.
+	if out := serveHTTP(t, HTTPConfig{}, ok, "/authorize?login_hint=ada", nil); !strings.Contains(out, `request.query="login_hint=ada"`) {
+		t.Fatalf("another middleware masked it: %q", out)
+	}
+}
+
 func TestHTTPOmitsEmptyQuery(t *testing.T) {
 	if out := serveHTTP(t, HTTPConfig{}, func(http.ResponseWriter, *http.Request) {}, "/users", nil); strings.Contains(out, "request.query") {
 		t.Fatalf("empty query logged: %q", out)

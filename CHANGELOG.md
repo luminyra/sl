@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+Released as `v0.5.0`.
+
+### Added
+
+- `HTTPConfig.SecretKeys` masks the values of more query parameters in one middleware's records, such as an OpenID Provider's `login_hint`, without appending to the package-wide `SecretKeys`, which every logger of the program shares.
+
 ## [0.4.0] - 2026-12-15
 
 Released as `v0.4.0`.

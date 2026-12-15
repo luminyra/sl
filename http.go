@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,11 @@ type HTTPConfig struct {
 	// trusted proxy reports. Nil means the host of RemoteAddr, without the
 	// port.
 	ClientIP func(r *http.Request) string
+	// SecretKeys names more query parameters whose values are masked, in
+	// any case, besides those in [SecretKeys], such as the login_hint of an
+	// OpenID Provider. Set it rather than appending to the package variable,
+	// which every logger of the program shares.
+	SecretKeys []string
 }
 
 // StatusLevel is the default [HTTPConfig.Level]: Info below 400, Warn for 4xx
@@ -56,8 +62,8 @@ func ServerErrorLevel(status int) slog.Level {
 
 // HTTPMiddleware returns net/http middleware that logs one record per request
 // to logger with cfg. Query parameters named in [SecretKeys], such as
-// access_token, in any case, are logged with "*******" as their value; the
-// keys are read when HTTPMiddleware is called. The record is written after
+// access_token, or in cfg.SecretKeys, in any case, are logged with "*******"
+// as their value; the keys are read when HTTPMiddleware is called. The record is written after
 // the handler returns. When the handler panics, the record is written with
 // status 500, unless a status was already sent, at the level cfg.Level gives
 // 500, and with a "panic" attribute holding the panic value; then the panic
@@ -77,8 +83,8 @@ func HTTPMiddleware(logger *slog.Logger, cfg HTTPConfig) func(http.Handler) http
 	if l.clientIP == nil {
 		l.clientIP = remoteHost
 	}
-	l.secrets = make(map[string]struct{}, len(SecretKeys))
-	for _, k := range SecretKeys {
+	l.secrets = make(map[string]struct{}, len(SecretKeys)+len(cfg.SecretKeys))
+	for _, k := range slices.Concat(SecretKeys, cfg.SecretKeys) {
 		l.secrets[strings.ToLower(k)] = struct{}{}
 	}
 	return func(next http.Handler) http.Handler {
