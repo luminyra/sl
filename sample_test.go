@@ -125,3 +125,16 @@ func BenchmarkSampleHandler(b *testing.B) {
 		logger.Info("noisy", "n", 1)
 	}
 }
+
+func TestThresholdBoundedKeys(t *testing.T) {
+	sample := ThresholdSampler(time.Hour, 1, nil)
+	kept := 0
+	for i := range 10000 {
+		if sample(t.Context(), newRecord(slog.LevelInfo, string(rune(i)))) {
+			kept++
+		}
+	}
+	if kept != 4096 {
+		t.Fatal(kept)
+	}
+}

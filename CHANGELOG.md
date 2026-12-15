@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Bound threshold sampler counters per interval and apply the overflow sampler to new excess pairs.
+
 ## [0.5.0] - 2026-12-15
 
 Released as `v0.5.0`.
