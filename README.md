@@ -21,7 +21,7 @@ Every piece is an ordinary `slog.Handler` or a function that wraps one, so sl wo
   <img src="https://images.luminyra.dev/luminyra/github/sl/cover.webp" alt="A log press processes a paper slip beside labeled log cards." width="640">
 </p>
 
-`ThresholdSampler` tracks up to 4,096 level and message pairs per interval. Additional pairs go straight to the fallback sampler, or are dropped if it is nil.
+`ThresholdSampler` tracks up to 4,096 level and message pairs per interval. Set a positive limit with ThresholdSamplerWithLimit. Extra pairs pass without sampling until the interval resets.
 
 ## Contents
 

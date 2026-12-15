@@ -6,7 +6,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-- Bound threshold sampler counters per interval and apply the overflow sampler to new excess pairs.
+- Bound threshold sampler counters per interval to 4,096 by default. Configure ThresholdSamplerWithLimit to change the cap. Untracked messages pass through.
 
 ## [0.5.0] - 2026-12-15
 

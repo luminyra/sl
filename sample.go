@@ -62,10 +62,19 @@ func UniformSampler(rate float64) Sampler {
 // ThresholdSampler keeps the first threshold records of each level and message
 // pair in every interval and passes the rest to then, which decides whether
 // to keep them; a nil then drops them. Counters reset at the start of each
-// interval. After 4,096 distinct pairs, new pairs go straight to then. ThresholdSampler panics if interval is not positive.
+// interval. After 4,096 distinct pairs, new pairs pass without sampling. ThresholdSampler panics if interval is not positive.
 //
 //	sl.ThresholdSampler(time.Second, 10, sl.UniformSampler(0.01))
 func ThresholdSampler(interval time.Duration, threshold uint64, then Sampler) Sampler {
+	return ThresholdSamplerWithLimit(interval, threshold, then, 4096)
+}
+
+// ThresholdSamplerWithLimit is ThresholdSampler with a positive limit on
+// distinct pairs tracked per interval. Untracked pairs always pass.
+func ThresholdSamplerWithLimit(interval time.Duration, threshold uint64, then Sampler, limit int) Sampler {
+	if limit <= 0 {
+		panic("sl: threshold sampler limit must be positive")
+	}
 	if interval <= 0 {
 		panic("sl: ThresholdSampler interval must be positive")
 	}
@@ -82,9 +91,9 @@ func ThresholdSampler(interval time.Duration, threshold uint64, then Sampler) Sa
 		}
 		key := thresholdKey{level: r.Level, message: r.Message}
 		n, known := counts[key]
-		if !known && len(counts) >= 4096 {
+		if !known && len(counts) >= limit {
 			mu.Unlock()
-			return then != nil && then(ctx, r)
+			return true
 		}
 		n++
 		counts[key] = n

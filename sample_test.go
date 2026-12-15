@@ -134,7 +134,12 @@ func TestThresholdBoundedKeys(t *testing.T) {
 			kept++
 		}
 	}
-	if kept != 4096 {
+	small := ThresholdSamplerWithLimit(time.Hour, 1, nil, 1)
+	first, other := newRecord(slog.LevelInfo, "one"), newRecord(slog.LevelInfo, "two")
+	if !small(t.Context(), first) || small(t.Context(), first) || !small(t.Context(), other) || !small(t.Context(), other) {
+		t.Fatal("overflow sampling")
+	}
+	if kept != 10000 {
 		t.Fatal(kept)
 	}
 }
