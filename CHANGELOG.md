@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+Released as `v0.6.0`.
+
 - Bound threshold sampler counters per interval to 4,096 by default. Configure ThresholdSamplerWithLimit to change the cap. Untracked messages pass through.
 
 ## [0.5.0] - 2026-12-15
