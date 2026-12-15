@@ -108,7 +108,7 @@ The password was masked, the third and fourth "retrying payment" records were sa
 
 ```go
 type Config struct {
-	Log sl.Config `yaml:"log" env:"LOG"` // log.level and log.format, or LOG_LEVEL and LOG_FORMAT
+	Log sl.Config `toml:"log" env:"LOG"` // log.level and log.format, or LOG_LEVEL and LOG_FORMAT
 }
 
 logger := sl.New(os.Stdout, cfg.Log)

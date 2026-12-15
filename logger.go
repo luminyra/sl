@@ -30,12 +30,12 @@ func (f *Format) UnmarshalText(b []byte) error {
 }
 
 // Config selects the level and format of a logger from [New]. Its tags let
-// github.com/luminyra/conf and YAML decoders fill it; nest it in a
+// github.com/luminyra/conf and TOML decoders fill it; nest it in a
 // service's configuration under env:"LOG" to read LOG_LEVEL and
 // LOG_FORMAT. The zero Config logs JSON at Info.
 type Config struct {
-	Level  slog.Level `yaml:"level" json:"level" env:"LEVEL" default:"info" usage:"lowest level logged: debug, info, warn or error"`
-	Format Format     `yaml:"format" json:"format" env:"FORMAT" default:"json" usage:"json or text"`
+	Level  slog.Level `toml:"level" json:"level" env:"LEVEL" default:"info" usage:"lowest level logged: debug, info, warn or error"`
+	Format Format     `toml:"format" json:"format" env:"FORMAT" default:"json" usage:"json or text"`
 }
 
 // SecretKeys are attribute keys that commonly hold credentials. [New]
