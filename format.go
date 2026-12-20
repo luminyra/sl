@@ -234,25 +234,58 @@ func containsFold(set map[string]struct{}, key string) bool {
 // carries the members of the group it logs as, so structured details such as
 // an error code or a stack trace survive the wrapping. The outer error still
 // provides the message and type.
+//
+// Like the standard handlers, FormatErrors does not let a broken error crash
+// the caller: a nil pointer whose Error method panics, such as a typed nil
+// returned as an error, logs the message "<nil>", and any other panic in
+// Error logs "!PANIC: " followed by the panic value.
 func FormatErrors() Formatter {
 	return ForType(func(err error) slog.Value {
-		attrs := []slog.Attr{slog.String("message", err.Error())}
-		if t := errorType(err); t != "" {
-			attrs = append(attrs, slog.String("type", t))
+		attrs := []slog.Attr{slog.String("message", errorMessage(err))}
+		return slog.GroupValue(appendErrorDetails(attrs, err)...)
+	})
+}
+
+// errorMessage returns err.Error(), recovering a panic the way slog's
+// handlers do.
+func errorMessage(err error) (msg string) {
+	defer func() {
+		if r := recover(); r != nil {
+			if v := reflect.ValueOf(err); v.Kind() == reflect.Pointer && v.IsNil() {
+				msg = "<nil>"
+				return
+			}
+			msg = fmt.Sprintf("!PANIC: %v", r)
 		}
-		if lv := wrappedLogValuer(err); lv != nil {
-			// AnyValue(...).Resolve recovers a panicking LogValue, as
-			// slog does for top-level values.
-			if v := slog.AnyValue(lv).Resolve(); v.Kind() == slog.KindGroup {
-				for _, a := range v.Group() {
-					if a.Key != "message" && a.Key != "type" {
-						attrs = append(attrs, a)
-					}
+	}()
+	return err.Error()
+}
+
+// appendErrorDetails appends the type of err and the members of a wrapped
+// LogValuer's group. An Unwrap method that panics, as on a typed nil, ends
+// the details there.
+func appendErrorDetails(attrs []slog.Attr, err error) (out []slog.Attr) {
+	out = attrs
+	defer func() {
+		if recover() != nil {
+			out = attrs
+		}
+	}()
+	if t := errorType(err); t != "" {
+		attrs = append(attrs, slog.String("type", t))
+	}
+	if lv := wrappedLogValuer(err); lv != nil {
+		// AnyValue(...).Resolve recovers a panicking LogValue, as
+		// slog does for top-level values.
+		if v := slog.AnyValue(lv).Resolve(); v.Kind() == slog.KindGroup {
+			for _, a := range v.Group() {
+				if a.Key != "message" && a.Key != "type" {
+					attrs = append(attrs, a)
 				}
 			}
 		}
-		return slog.GroupValue(attrs...)
-	})
+	}
+	return attrs
 }
 
 // plainErrorTypes are the standard library's anonymous error types, taken

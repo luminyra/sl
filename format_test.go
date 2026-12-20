@@ -151,6 +151,36 @@ func TestFormatErrorsKeepsWrappedLogValuer(t *testing.T) {
 	}
 }
 
+// fieldError reads a field in Error and Unwrap, so a nil *fieldError panics.
+type fieldError struct{ msg string }
+
+func (e *fieldError) Error() string { return e.msg }
+func (e *fieldError) Unwrap() error { return errors.New(e.msg) }
+
+type brokenError struct{}
+
+func (brokenError) Error() string { panic("broken") }
+
+func TestFormatErrorsSurvivesPanickingError(t *testing.T) {
+	var typedNil *fieldError
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"typed nil", typedNil, `err.message=<nil> err.type=*sl.fieldError`},
+		{"panicking Error", brokenError{}, `err.message="!PANIC: broken" err.type=sl.brokenError`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			newFormatLogger(&buf, FormatErrors()).Error("failed", "err", tc.err)
+			if got := buf.String(); !strings.Contains(got, tc.want) {
+				t.Fatalf("output = %q, want it to contain %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestFormatErrorsOmitsPlainType(t *testing.T) {
 	var buf bytes.Buffer
 	newFormatLogger(&buf, FormatErrors()).Error("failed", "err", errors.Join(errors.New("a"), fmt.Errorf("b: %w", errors.New("c"))))

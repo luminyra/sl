@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-20
+
+Released as `v0.7.1`.
+
+### Fixed
+
+- `FormatErrors`, which `sl.New` enables by default, no longer panics on a typed-nil error such as `(*MyError)(nil)`: it logs the message `<nil>`, as the standard handlers do, and a panic in any other `Error` method logs `!PANIC: ` and the value. A panicking `Unwrap` ends the type and group details instead of crashing.
+- The `HTTPMiddleware` response writer implements `io.ReaderFrom`, so `http.ServeFile` and `http.FileServer` keep their sendfile path while the bytes are still counted.
+
 ## [0.7.0] - 2026-12-16
 
 Released as `v0.7.0`.

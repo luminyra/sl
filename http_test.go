@@ -153,6 +153,23 @@ func TestHTTPResponseControllerAndFlusher(t *testing.T) {
 	}, "/", nil)
 }
 
+func TestHTTPReaderFrom(t *testing.T) {
+	out := serveHTTP(t, HTTPConfig{}, func(w http.ResponseWriter, _ *http.Request) {
+		rf, ok := w.(io.ReaderFrom)
+		if !ok {
+			t.Fatal("writer does not implement io.ReaderFrom")
+		}
+		if n, err := rf.ReadFrom(strings.NewReader("payload")); n != 7 || err != nil {
+			t.Errorf("ReadFrom = %d, %v", n, err)
+		}
+	}, "/", nil)
+	for _, want := range []string{"response.status=200", "response.bytes=7"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+}
+
 func TestHTTPCustomLevel(t *testing.T) {
 	cfg := HTTPConfig{Level: func(status int) slog.Level {
 		if status == http.StatusNotFound {
