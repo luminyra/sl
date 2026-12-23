@@ -149,12 +149,12 @@ const (
 	responseAttrCap = 3
 )
 
-// log writes the record for a finished request. panicked reports a handler
-// that did not return; v is what it panicked with, or nil after
-// runtime.Goexit.
 // statusClientClosed is nginx's status for a request the client abandoned.
 const statusClientClosed = 499
 
+// log writes the record for a finished request. panicked reports a handler
+// that did not return; v is what it panicked with, or nil after
+// runtime.Goexit.
 func (l *httpLogger) log(r *http.Request, st *requestState, start time.Time, panicked bool, v any) {
 	status := st.statusCode()
 	level := l.levelOf(status)
