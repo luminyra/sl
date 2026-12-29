@@ -113,3 +113,40 @@ func TestFailoverAndRouterKeepAttrsAndGroups(t *testing.T) {
 		t.Error("Failover.Enabled must report whether any handler is enabled")
 	}
 }
+
+type attrsMutatingHandler struct {
+	seen string
+}
+
+func (h *attrsMutatingHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *attrsMutatingHandler) Handle(context.Context, slog.Record) error { return nil }
+
+func (h *attrsMutatingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	if len(attrs) > 0 {
+		h.seen = attrs[0].Value.String()
+		attrs[0] = slog.String(attrs[0].Key, "changed")
+	}
+	return h
+}
+
+func (h *attrsMutatingHandler) WithGroup(string) slog.Handler { return h }
+
+func TestMultiWithAttrsIsolatesDownstreamSlices(t *testing.T) {
+	for name, build := range map[string]func(*attrsMutatingHandler, *attrsMutatingHandler) slog.Handler{
+		"failover": func(first, second *attrsMutatingHandler) slog.Handler {
+			return Failover(first, second)
+		},
+		"router": func(first, second *attrsMutatingHandler) slog.Handler {
+			return Router(Route{Handler: first}, Route{Handler: second})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first, second := &attrsMutatingHandler{}, &attrsMutatingHandler{}
+			build(first, second).WithAttrs([]slog.Attr{slog.String("key", "original")})
+			if first.seen != "original" || second.seen != "original" {
+				t.Fatalf("seen attrs = (%q, %q)", first.seen, second.seen)
+			}
+		})
+	}
+}

@@ -39,7 +39,9 @@ func (h *failover) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func (h *failover) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &failover{handlers: coll.Map(h.handlers, func(n slog.Handler) slog.Handler { return n.WithAttrs(attrs) })}
+	return &failover{handlers: coll.Map(h.handlers, func(n slog.Handler) slog.Handler {
+		return n.WithAttrs(slices.Clone(attrs))
+	})}
 }
 
 func (h *failover) WithGroup(name string) slog.Handler {
@@ -84,7 +86,9 @@ func (h *router) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func (h *router) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &router{routes: mapRoutes(h.routes, func(n slog.Handler) slog.Handler { return n.WithAttrs(attrs) })}
+	return &router{routes: mapRoutes(h.routes, func(n slog.Handler) slog.Handler {
+		return n.WithAttrs(slices.Clone(attrs))
+	})}
 }
 
 func (h *router) WithGroup(name string) slog.Handler {
