@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-30
+
+Released as `v0.7.2`.
+
+### Fixed
+
+- Isolate attributes passed to individual log handlers so one handler cannot change the attributes seen by another.
+
 ## [0.7.1] - 2026-12-20
 
 Released as `v0.7.1`.
